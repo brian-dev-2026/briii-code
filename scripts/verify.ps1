@@ -354,7 +354,13 @@ try {
 			[BriiiSnap]::Resize($proc.MainWindowHandle, 1400, 860)
 			Start-Sleep -Seconds 8   # let extensions, theme and fonts settle
 			$png = Join-Path $Root ("out\screenshot-" + ($theme -replace '^Briii ', '').ToLower() + '.png')
+			[BriiiSnap]::Resize($proc.MainWindowHandle, 1400, 860)   # again: someone may have minimised it meanwhile
+			Start-Sleep -Seconds 1
 			[BriiiSnap]::Save($proc.MainWindowHandle, $png)
+			$shot = [System.Drawing.Image]::FromFile($png)
+			$size = "$($shot.Width)x$($shot.Height)"
+			$shot.Dispose()
+			Assert ($size -eq '1400x860') "screenshot is $size, want 1400x860 (was the window minimised?)"
 			if ($theme -eq 'Briii Dark') {
 				# 3x close-up of the title-bar logo.
 				$shot = [System.Drawing.Image]::FromFile($png)

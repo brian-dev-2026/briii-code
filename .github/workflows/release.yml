@@ -77,6 +77,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           powershell -NoProfile -File installer\test\swap.test.ps1
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          powershell -NoProfile -File installer\test\setup.test.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Build
         if: steps.plan.outputs.build == 'true'

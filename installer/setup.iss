@@ -34,6 +34,10 @@ AppMutex={#AppMutex}
 ; A second setup (an update helper racing a manual install) aborts instead of overwriting files mid-copy.
 SetupMutex={#AppMutex}-setup
 CloseApplications=yes
+; Start a new uninstall log each time. The default (append) logged every file again on every
+; update: 25 installs made unins000.dat 130 MB. Each install logs all it writes, and the
+; uninstaller removes the app's items by name, so the older entries aren't needed.
+UninstallLogMode=overwrite
 RestartApplications=no
 
 [Languages]
@@ -55,10 +59,17 @@ Type: filesandordirs; Name: "{app}\bin"; Check: not IsUpdate
 Type: filesandordirs; Name: "{app}\policies"; Check: not IsUpdate
 Type: filesandordirs; Name: "{app}\_"; Check: IsUpdate
 Type: filesandordirs; Name: "{app}\_old"; Check: IsUpdate
+; Setup's temp copy of the uninstaller, left behind when Windows cut an earlier update short.
+Type: files; Name: "{app}\is-*.tmp"
 
 [UninstallDelete]
 ; Downloaded updates (briii-update keeps them in %LOCALAPPDATA%\<AppName>\updates).
 Type: filesandordirs; Name: "{localappdata}\{#AppName}\updates"
+
+[Dirs]
+; Logged on every install, so uninstalling removes the (empty) folder: setup only logs folders it
+; creates, and the log of the install that created this one is overwritten (UninstallLogMode).
+Name: "{app}"; Flags: uninsalwaysuninstall
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{code:FilesDir}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -210,7 +221,8 @@ var
   Items: TArrayOfString;
   I: Integer;
 begin
-  if CurUninstallStep = usPostUninstall then begin
+  // Before the log is processed, so the folder is empty when its turn comes.
+  if CurUninstallStep = usUninstall then begin
     RemoveFromPath(ExpandConstant('{app}\bin'));
     // Files an update swapped in are logged under <app>\_, so remove the app's items by name.
     Items := TopLevelItems;

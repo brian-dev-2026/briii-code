@@ -74,6 +74,17 @@ try {
 	Check 'a program left running from the app folder is closed, then the swap succeeds' { $r -eq 'ok' -and (& $readNew $app) -and $left.HasExited }
 	if (-not $left.HasExited) { $left.Kill() }
 
+	# A window open from the app folder is someone using Briii Code (its mutex not created yet, or
+	# missing as before 2026-12-23): never close it. Give up instead, leaving the old version whole.
+	$app = New-App 'window'
+	Copy-Item "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" "$app\resources\windowed.exe"
+	$win = Start-Process "$app\resources\windowed.exe" -PassThru -WindowStyle Minimized -ArgumentList '-NoProfile', '-Command', "`$f = [IO.File]::Open('$app\resources\a.txt', 'Open', 'Read', 'None'); Start-Sleep 600"
+	for ($i = 0; $i -lt 20 -and $win.MainWindowHandle -eq 0; $i++) { Start-Sleep -Milliseconds 250; $win.Refresh() }
+	$r = Invoke-Swap $app -killAfter 2 -giveUp 8
+	$alive = -not $win.HasExited
+	if ($alive) { $win.Kill(); $win.WaitForExit() }
+	Check 'a program with a window open from the app folder is never closed' { $win.MainWindowHandle -ne 0 -and $alive -and $r -eq 'failed' -and (Get-Content "$app\app.dll" -Raw) -eq 'old' }
+
 	# Something outside the app never lets go: give up, and leave the old version whole.
 	$app = New-App 'stuck'
 	$stuck = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', "`$f = [IO.File]::Open('$app\resources\a.txt', 'Open', 'Read', 'None'); Start-Sleep 600"
@@ -106,7 +117,7 @@ try {
 	$t = Read-Html $to
 	Check 'carrying the background keeps it byte for byte, and twice adds it only once' { $r1 -eq 'ok' -and $r2 -eq 'ok' -and $t -eq "<html>$cspOn new`n$block`n</html>" -and (& $count $t) -eq 1 }
 } finally {
-	Get-Process leftover -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+	Get-Process leftover, windowed -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 	Start-Sleep 1
 	Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }

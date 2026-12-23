@@ -201,6 +201,17 @@ try {
 		"($($patched.Count) bundles)"
 	}
 
+	Check 'the app holds its mutex while it runs (updates wait for it to close)' {
+		# VS Code only creates win32MutexName for installer builds (product.json "target"), which
+		# VSCodium's zip isn't. Without it, a staged update can't see a running Briii Code and
+		# closes it (2026-12-23). rebrand.mjs patches the main process to always create it.
+		$main = @(Get-ChildItem (Join-Path $App 'resources\app\out') -Filter *.js | Where-Object {
+			[IO.File]::ReadAllText($_.FullName) -match 'async installMutex\(\)\{let ([\w$]+)=this\.productService\.win32MutexName;if\([\w$]+&&\1\)try'
+		})
+		Assert $main 'the main process only creates its mutex for installer builds (rebrand.mjs patch missing)'
+		"($($main.Name -join ', '))"
+	}
+
 	Check 'apple.css only targets classes this VS Code has' {
 		# Same test as rebrand.mjs: every class in apple.css selectors must still exist in the
 		# stock stylesheet or code, or a VSCodium update has quietly broken part of the look.
@@ -351,6 +362,14 @@ try {
 					Select-Object -First 1
 			}
 			Assert $proc 'no window titled Briii Code within 30s'
+			# Setup waits on this mutex instead of closing a running Briii Code. (With -AppDir, an
+			# installed Briii Code that is open holds the same name, so a pass is weaker there.)
+			# The app creates it just after its first window opens, so give it a moment.
+			$held = $false
+			for ($i = 0; $i -lt 30 -and -not $held; $i++) {
+				try { [Threading.Mutex]::OpenExisting($Brand.win32MutexName).Dispose(); $held = $true } catch { Start-Sleep -Milliseconds 500 }
+			}
+			Assert $held "the running app holds no '$($Brand.win32MutexName)' mutex within 15s of its window, so updates can't tell it is open"
 			[BriiiSnap]::Resize($proc.MainWindowHandle, 1400, 860)
 			Start-Sleep -Seconds 8   # let extensions, theme and fonts settle
 			$png = Join-Path $Root ("out\screenshot-" + ($theme -replace '^Briii ', '').ToLower() + '.png')

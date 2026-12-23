@@ -59,8 +59,10 @@ begin
 end;
 
 // Stops every process still running from App (only called once the app's mutex is gone: what is
-// left are terminal hosts, language servers and the like that outlived the app).
-procedure CloseLeftovers(App: String);
+// left are terminal hosts, language servers and the like that outlived the app). If any of them
+// has a window, someone is using the app (opened again before its mutex exists): close nothing
+// and return False, so the caller keeps waiting.
+function CloseLeftovers(App: String): Boolean;
 var
   Code: Integer;
   Quoted: String;
@@ -69,10 +71,15 @@ begin
   StringChangeEx(Quoted, '''', '''''', True); // a quote inside a PowerShell '...' string is doubled
   // {sysnative}: setup is 32-bit, and a 32-bit PowerShell can't read 64-bit processes' paths.
   Exec(ExpandConstant('{sysnative}\WindowsPowerShell\v1.0\powershell.exe'),
-    '-NoProfile -NonInteractive -Command "Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith(''' +
-    Quoted + '\'', [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force"',
+    '-NoProfile -NonInteractive -Command "$p = @(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith(''' +
+    Quoted + '\'', [StringComparison]::OrdinalIgnoreCase) }); ' +
+    'if ($p | Where-Object { $_.MainWindowHandle -ne 0 }) { exit 3 }; $p | Stop-Process -Force"',
     '', SW_HIDE, ewWaitUntilTerminated, Code);
-  Log('Staged update: closed programs left running from ' + App + ' (exit ' + IntToStr(Code) + ')');
+  Result := Code <> 3;
+  if Result then
+    Log('Staged update: closed programs left running from ' + App + ' (exit ' + IntToStr(Code) + ')')
+  else
+    Log('Staged update: a window is open from ' + App + ', so nothing was closed');
 end;
 
 const
@@ -116,8 +123,8 @@ end;
 
 // Waits (silently, up to a day) while someone uses the old version, then swaps. When the app has
 // just closed, its terminals and servers may still hold files for a moment, so a failed swap is
-// retried every 2 s; after KillAfterSec what still runs from the app folder is closed, and after
-// GiveUpSec it gives up (the old version stays whole).
+// retried every 2 s; after KillAfterSec what still runs from the app folder is closed (unless one of
+// them has a window: someone is using it), and after GiveUpSec it gives up (the old version stays whole).
 function FinishStagedUpdateIn(App, Mutex: String; Items: TArrayOfString; KillAfterSec, GiveUpSec: Integer): Boolean;
 var
   Waited, Tried: Integer;
@@ -139,10 +146,8 @@ begin
       Result := True;
       exit;
     end;
-    if (not Closed) and (Tried >= KillAfterSec) and not CheckForMutexes(Mutex) then begin
-      CloseLeftovers(App);
-      Closed := True;
-    end;
+    if (not Closed) and (Tried >= KillAfterSec) and not CheckForMutexes(Mutex) then
+      Closed := CloseLeftovers(App);
     Sleep(2000);
     Tried := Tried + 2;
   until Tried > GiveUpSec;

@@ -182,6 +182,23 @@ updateChecksum(jsRel);
 	console.log(`Patched: draw VS Code's own window buttons (main process, ${patched.join(', ')})`);
 }
 
+// Setup (setup.iss AppMutex, and the staged update's wait before its swap) tells that Briii Code
+// is open by its win32MutexName mutex. VS Code creates it only for installer builds (product.json
+// "target" user/system), and VSCodium's zip has no target, so an update didn't see an open Briii
+// Code and closed it (2026-12-23). Always create it. Same files as above; the build fails if missed.
+{
+	const find = /(async installMutex\(\)\{let ([\w$]+)=this\.productService\.win32MutexName;if\([\w$]+&&\2)&&[\w$]+\(this\.productService\.target\)\)/;
+	const patched = fs.readdirSync(outDir).filter(f => f.endsWith('.js')).filter(f => {
+		const file = path.join(outDir, f);
+		const text = fs.readFileSync(file, 'utf8');
+		if (!find.test(text)) return false;
+		fs.writeFileSync(file, text.replace(find, '$1)'));
+		return true;
+	});
+	must(patched.length, 'could not make the main process hold its mutex: installMutex() was not found in any out/*.js');
+	console.log(`Patched: always hold the app mutex, so updates wait while Briii Code is open (${patched.join(', ')})`);
+}
+
 // On Windows the GitHub token lives in a cross-app shared store in the home folder
 // (~/.briii-shared), but each --user-data-dir has its own encryption key (its Local State). A
 // secret that doesn't decrypt is deleted, so any other profile (verify.ps1, a test window) that

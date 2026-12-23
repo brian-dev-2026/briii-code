@@ -30,6 +30,7 @@ $RceditVersion = 'v2.0.0'
 
 function Step($msg) { Write-Host "==> $msg" -ForegroundColor Cyan }
 . (Join-Path $PSScriptRoot 'lib\extension-cooldown.ps1')
+. (Join-Path $PSScriptRoot 'lib\electron-runtime.ps1')
 
 function Invoke-Native {
 	param([string]$File, [string[]]$Arguments)
@@ -142,6 +143,39 @@ foreach ($size in '150x150', '70x70') {
 }
 
 $exe = Join-Path $Stage "$($Brand.exeName).exe"
+
+# --- Electron runtime (lib/electron-runtime.ps1) ------------------------------------
+# While VSCodium's Node lacks a security fix, swap in a fixed Electron of the same major version.
+$runtime = Get-ElectronRuntime $exe
+if ((Get-ElectronSwapPlan $runtime.electron $runtime.node) -eq 'swap') {
+	$ev = $ElectronSwap.version
+	Step "Replacing Electron $($runtime.electron) (Node $($runtime.node)) with $ev (Node before $($ElectronSwap.minNode) has CVE-2026-111497)"
+	$ezipName = "electron-v$ev-win32-x64.zip"
+	$ezip = Join-Path $Cache "downloads\$ezipName"
+	Get-Download "https://github.com/electron/electron/releases/download/v$ev/$ezipName" $ezip
+	$actual = (Get-FileHash $ezip -Algorithm SHA256).Hash.ToLower()
+	if ($actual -ne $ElectronSwap.sha256) {
+		Remove-Item $ezip -Force
+		throw "Checksum mismatch for $ezipName (expected $($ElectronSwap.sha256), got $actual). The download was deleted; run again."
+	}
+	$etmp = Join-Path $Cache 'electron-unpack'
+	if (Test-Path $etmp) { Remove-Item $etmp -Recurse -Force }
+	New-Item -ItemType Directory $etmp | Out-Null
+	Invoke-Native $Tar @('-xf', $ezip, '-C', $etmp)
+	# Everything but Electron's sample app (resources), licence and version files. electron.exe
+	# becomes the app's exe; rcedit below gives it the icon and version info.
+	foreach ($item in Get-ChildItem $etmp -Force | Where-Object { $_.Name -notin 'resources', 'LICENSE', 'version', 'electron.exe' }) {
+		$dest = Join-Path $Stage $item.Name
+		if (Test-Path $dest) { Remove-Item $dest -Recurse -Force }
+		Copy-Item $item.FullName $dest -Recurse
+	}
+	Copy-Item (Join-Path $etmp 'electron.exe') $exe -Force
+	Remove-Item $etmp -Recurse -Force
+	$runtime = Get-ElectronRuntime $exe
+	if ($runtime.node -lt [version]$ElectronSwap.minNode) { throw "After the swap the app still runs Node $($runtime.node)." }
+}
+Write-Host "    Electron $($runtime.electron), Node $($runtime.node)"
+
 $numericVersion = ($Version -split '\.' | Select-Object -First 3) -join '.'
 Invoke-Native $Rcedit @(
 	$exe,

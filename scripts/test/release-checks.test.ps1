@@ -1,4 +1,4 @@
-# Tests for scripts/lib (extension cooldown, VSCodium lag). Run: powershell -NoProfile -File scripts/test/release-checks.test.ps1
+# Tests for scripts/lib (extension cooldown, VSCodium lag, Electron runtime swap). Run: powershell -NoProfile -File scripts/test/release-checks.test.ps1
 $ErrorActionPreference = 'Stop'
 $failed = 0
 function Check($name, [scriptblock]$test) {
@@ -8,6 +8,7 @@ function Check($name, [scriptblock]$test) {
 
 . (Join-Path $PSScriptRoot '..\lib\extension-cooldown.ps1')
 . (Join-Path $PSScriptRoot '..\lib\vscodium-lag.ps1')
+. (Join-Path $PSScriptRoot '..\lib\electron-runtime.ps1')
 
 $now = [datetime]::Parse('2026-11-26T12:00:00Z').ToUniversalTime()
 $cutoff = $now.AddDays(-7)
@@ -45,5 +46,18 @@ $args2 = $args1.Clone(); $args2.VSCodeVersion = '1.143.2'
 Check 'not behind when VS Code has no newer minor version' { $null -eq (Get-VSCodiumLag @args2) }
 $args3 = $args1.Clone(); $args3.VSCodeVersion = '1.1000.0'
 Check 'minor versions compare as numbers' { $null -ne (Get-VSCodiumLag @args3) }
+
+# --- Electron runtime swap ---
+$swap = @{ version = '43.8.13'; sha256 = 'x'; minNode = '24.22.1' }
+Check 'a Node older than the minimum is swapped for the pinned Electron' { (Get-ElectronSwapPlan '43.7.7' '24.21.0' $swap) -eq 'swap' }
+Check 'a Node at the minimum is kept' { (Get-ElectronSwapPlan '43.8.5' '24.22.1' $swap) -eq 'keep' }
+Check 'a newer Electron from VSCodium is kept, whatever is pinned' { (Get-ElectronSwapPlan '44.1.0' '24.30.0' $swap) -eq 'keep' }
+Check 'Node versions compare as numbers' { (Get-ElectronSwapPlan '43.7.7' '24.9.0' $swap) -eq 'swap' }
+Check 'a different major version fails the build' {
+	try { Get-ElectronSwapPlan '44.0.0' '24.21.0' $swap; $false } catch { $_.Exception.Message -match 'different major' }
+}
+Check 'a pinned Electron no newer than VSCodium''s fails the build' {
+	try { Get-ElectronSwapPlan '43.8.13' '24.21.0' $swap; $false } catch { $_.Exception.Message -match 'no newer' }
+}
 
 if ($failed) { "$failed failed"; exit 1 } else { 'all passed' }

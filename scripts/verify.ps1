@@ -27,6 +27,7 @@ $ProgressPreference = 'SilentlyContinue'
 
 $Root = Split-Path -Parent $PSScriptRoot
 $Brand = Get-Content (Join-Path $Root 'brand\brand.json') -Raw | ConvertFrom-Json
+. (Join-Path $PSScriptRoot 'lib\electron-runtime.ps1')
 # Install tests use two small extensions that are not bundled (neither may be in defaults\extensions.txt).
 $OnlineExt = 'oderwat.indent-rainbow'
 $VsixExt = @{ ns = 'aaron-bond'; name = 'better-comments' }
@@ -199,6 +200,13 @@ try {
 		Assert (-not $bad) "secret-storage patch missing in: $($bad -join ', ')"
 		Assert ($patched -contains 'vs\workbench\workbench.desktop.main.js') 'secret-storage code not found in the workbench'
 		"($($patched.Count) bundles)"
+	}
+
+	Check "the app's Node has its security fixes (Node $($ElectronSwap.minNode) or newer)" {
+		# build.ps1 swaps in a fixed Electron while VSCodium's is too old (lib/electron-runtime.ps1).
+		$rt = Get-ElectronRuntime $exe
+		Assert ($rt.node -ge [version]$ElectronSwap.minNode) "Electron $($rt.electron) runs Node $($rt.node), which has CVE-2026-111497"
+		"(Electron $($rt.electron), Node $($rt.node))"
 	}
 
 	Check 'the app holds its mutex while it runs (updates wait for it to close)' {
